@@ -1,7 +1,10 @@
-
+import "./Sidebar.css";
 import { NavLink } from "react-router-dom";
+import { useSelector } from "react-redux";
 
 function Sidebar() {
+    const user = useSelector((state) => state.auth.user);
+
     return (
         <aside className="sidebar">
             <h2>Menu</h2>
@@ -18,6 +21,12 @@ function Sidebar() {
                 <NavLink to="/add-employee">
                     Add Employee
                 </NavLink>
+
+                {user?.role === "admin" && (
+                    <NavLink to="/admin">
+                        Admin Panel
+                    </NavLink>
+                )}
             </nav>
         </aside>
     );

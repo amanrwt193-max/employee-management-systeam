@@ -1,15 +1,24 @@
+
 import { createSlice } from "@reduxjs/toolkit";
 
-const authSlice = createSlice({
+function getSavedUser() {
+    try {
+        const savedUser = localStorage.getItem("user");
+        return savedUser ? JSON.parse(savedUser) : null;
+    } catch {
+        localStorage.removeItem("user");
+        return null;
+    }
+}
 
+const authSlice = createSlice({
     name: "auth",
 
     initialState: {
-        user: null
+        user: getSavedUser()
     },
 
     reducers: {
-
         login: (state, action) => {
             state.user = action.payload;
         },
@@ -17,9 +26,7 @@ const authSlice = createSlice({
         logout: (state) => {
             state.user = null;
         }
-
     }
-
 });
 
 export const { login, logout } = authSlice.actions;

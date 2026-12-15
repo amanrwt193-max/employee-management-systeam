@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { login } from "../feature/authSlice";
+import "./Login.css";
 
-const SECRET_PASSWORD = "Open@123";
 const MAX_ATTEMPTS = 3;
+const API_URL = "http://localhost:5000/api/auth/login";
 
 const particles = Array.from({ length: 16 }, (_, i) => ({
     x: `${(i * 37 + 11) % 100}%`,
@@ -14,7 +15,6 @@ const particles = Array.from({ length: 16 }, (_, i) => ({
     delay: `${(i * 0.9) % 7}s`
 }));
 
-// CONTINUOUS POLICE STYLE SIREN
 function startSiren() {
     const AudioCtx =
         window.AudioContext || window.webkitAudioContext;
@@ -28,7 +28,6 @@ function startSiren() {
     const now = ctx.currentTime;
 
     oscillator.type = "sawtooth";
-
     oscillator.frequency.setValueAtTime(650, now);
 
     gain.gain.setValueAtTime(0.0001, now);
@@ -37,21 +36,12 @@ function startSiren() {
     oscillator.connect(gain);
     gain.connect(ctx.destination);
 
-    // Repeating siren pattern
     for (let i = 0; i < 1000; i++) {
         const start = now + i * 0.5;
 
         oscillator.frequency.setValueAtTime(650, start);
-
-        oscillator.frequency.linearRampToValueAtTime(
-            1200,
-            start + 0.25
-        );
-
-        oscillator.frequency.linearRampToValueAtTime(
-            650,
-            start + 0.5
-        );
+        oscillator.frequency.linearRampToValueAtTime(1200, start + 0.25);
+        oscillator.frequency.linearRampToValueAtTime(650, start + 0.5);
     }
 
     oscillator.start();
@@ -69,7 +59,7 @@ function Login() {
     const dispatch = useDispatch();
     const navigate = useNavigate();
 
-    const [name, setName] = useState("");
+    const [employeeId, setEmployeeId] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
 
@@ -81,7 +71,6 @@ function Login() {
     const stopSirenRef = useRef(null);
     const grantTimerRef = useRef(null);
 
-    // CLEANUP
     useEffect(() => {
         return () => {
             stopSirenRef.current?.();
@@ -89,78 +78,120 @@ function Login() {
         };
     }, []);
 
-    function handleSubmit(event) {
+    async function handleSubmit(event) {
         event.preventDefault();
 
-        if (status === "locked" || status === "granted") {
+        if (
+            status === "locked" ||
+            status === "granted" ||
+            status === "checking"
+        ) {
             return;
         }
 
-        const cleanName = name.trim();
+        const cleanEmployeeId = employeeId.trim();
 
-        if (!cleanName) {
+        if (!cleanEmployeeId || !password) {
             setNotice({
-                text: "PLEASE ENTER YOUR NAME.",
+                text: "PLEASE ENTER EMPLOYEE ID AND PASSWORD.",
                 tone: "warn"
             });
             return;
         }
 
-        // CORRECT PASSWORD
-        if (password === SECRET_PASSWORD) {
+        setStatus("checking");
+
+        try {
+            const response = await fetch(API_URL, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    employee_id: cleanEmployeeId,
+                    password
+                })
+            });
+
+            const data = await response.json();
+
+            if (response.status === 401) {
+                if (!stopSirenRef.current) {
+                    stopSirenRef.current = startSiren();
+                }
+
+                if (navigator.vibrate) {
+                    navigator.vibrate([200, 100, 200]);
+                }
+
+                const nextAttempts = attempts + 1;
+
+                setPassword("");
+                setAttempts(nextAttempts);
+                setShakeCount(count => count + 1);
+
+                if (nextAttempts >= MAX_ATTEMPTS) {
+                    setStatus("locked");
+
+                    setNotice({
+                        text: "CRITICAL SECURITY ALERT",
+                        tone: "error"
+                    });
+
+                    return;
+                }
+
+                setStatus("denied");
+
+                setNotice({
+                    text: `UNAUTHORIZED ACCESS DETECTED! ${MAX_ATTEMPTS - nextAttempts} ATTEMPTS REMAINING.`,
+                    tone: "error"
+                });
+
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(data.message || "Login failed");
+            }
+
+            if (!data.token || !data.employee) {
+                throw new Error("Invalid login response from server.");
+            }
+
+            // Save login information permanently in browser storage
+            localStorage.setItem("token", data.token);
+            localStorage.setItem("user", JSON.stringify(data.employee));
+
+            // Update Redux state
+            dispatch(login(data.employee));
+
             stopSirenRef.current?.();
             stopSirenRef.current = null;
 
             setStatus("granted");
 
             setNotice({
-                text: `ACCESS GRANTED. WELCOME ${cleanName.toUpperCase()}!`,
+                text: `ACCESS GRANTED. WELCOME ${data.employee.name.toUpperCase()}!`,
                 tone: "ok"
             });
 
             grantTimerRef.current = setTimeout(() => {
-                dispatch(login({ name: cleanName }));
                 navigate("/");
             }, 1700);
 
-            return;
-        }
+        } catch (error) {
+            console.error("Login Error:", error);
 
-        // WRONG PASSWORD
-        if (!stopSirenRef.current) {
-            stopSirenRef.current = startSiren();
-        }
-
-        if (navigator.vibrate) {
-            navigator.vibrate([200, 100, 200, 100, 200]);
-        }
-
-        const nextAttempts = attempts + 1;
-
-        setPassword("");
-        setAttempts(nextAttempts);
-        setShakeCount((count) => count + 1);
-
-        if (nextAttempts >= MAX_ATTEMPTS) {
-            setStatus("locked");
+            setStatus("idle");
 
             setNotice({
-                text: "CRITICAL SECURITY ALERT",
+                text: error.message || "SERVER CONNECTION FAILED.",
                 tone: "error"
             });
-
-            return;
         }
-
-        setStatus("denied");
-
-        setNotice({
-            text: `UNAUTHORIZED ACCESS DETECTED! ${MAX_ATTEMPTS - nextAttempts} ATTEMPTS REMAINING.`,
-            tone: "error"
-        });
     }
 
-    // SECURITY LOCKDOWN SCREEN
     if (status === "locked") {
         return (
             <div className="gate gate-denied">
@@ -169,19 +200,12 @@ function Login() {
                 <main className="gate-card">
                     <div className="gate-orb">
                         <span className="gate-ring" />
-
-                        <span className="gate-core">
-                            !
-                        </span>
+                        <span className="gate-core">!</span>
                     </div>
 
-                    <p className="gate-brand">
-                        EmployeeMS Security
-                    </p>
+                    <p className="gate-brand">EmployeeMS Security</p>
 
-                    <h1 className="gate-title">
-                        SECURITY LOCKDOWN
-                    </h1>
+                    <h1 className="gate-title">SECURITY LOCKDOWN</h1>
 
                     <h2 className="gate-message error">
                         UNAUTHORIZED ACCESS DETECTED
@@ -211,6 +235,8 @@ function Login() {
 
     if (status === "granted") {
         buttonLabel = "ACCESS GRANTED...";
+    } else if (status === "checking") {
+        buttonLabel = "VERIFYING ACCESS...";
     }
 
     return (
@@ -263,16 +289,12 @@ function Login() {
                     </span>
                 </div>
 
-                <p className="gate-brand">
-                    EmployeeMS
-                </p>
+                <p className="gate-brand">EmployeeMS</p>
 
-                <h1 className="gate-title">
-                    Secure Access
-                </h1>
+                <h1 className="gate-title">Secure Access</h1>
 
                 <p className="gate-sub">
-                    Enter your name and secret password to open the workspace.
+                    Enter your employee ID and password to open the workspace.
                 </p>
 
                 <form
@@ -285,15 +307,13 @@ function Login() {
                             id="gate-name"
                             type="text"
                             placeholder=" "
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            disabled={status === "granted"}
+                            value={employeeId}
+                            onChange={(e) => setEmployeeId(e.target.value)}
+                            disabled={status === "granted" || status === "checking"}
                             autoFocus
                         />
 
-                        <label htmlFor="gate-name">
-                            Your name
-                        </label>
+                        <label htmlFor="gate-name">Employee ID</label>
                     </div>
 
                     <div className="gate-field">
@@ -304,19 +324,15 @@ function Login() {
                             placeholder=" "
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            disabled={status === "granted"}
+                            disabled={status === "granted" || status === "checking"}
                         />
 
-                        <label htmlFor="gate-password">
-                            Secret password
-                        </label>
+                        <label htmlFor="gate-password">Password</label>
 
                         <button
                             type="button"
                             className="gate-eye"
-                            onClick={() =>
-                                setShowPassword((show) => !show)
-                            }
+                            onClick={() => setShowPassword(show => !show)}
                         >
                             {showPassword ? "Hide" : "Show"}
                         </button>
@@ -332,7 +348,7 @@ function Login() {
                     <button
                         type="submit"
                         className="gate-submit"
-                        disabled={status === "granted"}
+                        disabled={status === "granted" || status === "checking"}
                     >
                         {buttonLabel}
                     </button>
@@ -341,15 +357,12 @@ function Login() {
                 <div className="gate-attempts">
                     <span>Security attempts</span>
 
-                    {Array.from(
-                        { length: MAX_ATTEMPTS },
-                        (_, i) => (
-                            <i
-                                key={i}
-                                className={i < attempts ? "used" : ""}
-                            />
-                        )
-                    )}
+                    {Array.from({ length: MAX_ATTEMPTS }, (_, i) => (
+                        <i
+                            key={i}
+                            className={i < attempts ? "used" : ""}
+                        />
+                    ))}
                 </div>
             </main>
 
